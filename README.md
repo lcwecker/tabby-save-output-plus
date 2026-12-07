@@ -31,21 +31,6 @@ makes the saved log useless for scripted analysis.
 - `test/cleaner.test.mjs`: feeds the built bundle the same sample at every chunk size
   from 1 to 64 bytes and 1000 random splits, and compares with the clean text.
 
-## Build and install
-
-```sh
-npm install --legacy-peer-deps
-npm run build
-npm test
-npm pack                       # tabby-save-output-3.1.1.tgz
-```
-
-Drop the tarball into `%APPDATA%\tabby\plugins\node_modules\tabby-save-output`
-(unpack with `tar -xzf ... --strip-components=1`) and add
-`"tabby-save-output": "3.1.1"` to `%APPDATA%\tabby\plugins\package.json`, then
-restart Tabby. Tabby has no plugin auto-update, so the fork stays in place until you
-reinstall it from the registry.
-
 ---
 
 # Save Output
