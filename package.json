@@ -1,9 +1,14 @@
 {
-  "name": "tabby-save-output",
-  "version": "3.1.1",
-  "description": "Lets you stream console output into a file",
+  "name": "tabby-save-output-plus",
+  "version": "3.1.2",
+  "description": "Streams terminal or serial console output into a clean text file, fork of tabby-save-output with chunk safe ANSI stripping",
   "keywords": [
-    "tabby-plugin"
+    "tabby-plugin",
+    "serial",
+    "console",
+    "log",
+    "logging",
+    "save-output"
   ],
   "main": "dist/index.js",
   "typings": "dist/index.d.ts",
@@ -16,37 +21,48 @@
   "files": [
     "dist"
   ],
-  "author": "Eugene Pankov",
+  "author": "lcwecker",
+  "contributors": [
+    "Eugene Pankov"
+  ],
   "license": "MIT",
-  "devDependencies": {
-    "@angular/animations": "^7.2.8",
-    "@angular/common": "^7.2.8",
-    "@angular/core": "^7.2.8",
-    "@angular/forms": "^7.2.8",
-    "@angular/platform-browser": "^7.2.8",
-    "@ng-bootstrap/ng-bootstrap": "^2.2.0",
-    "@types/webpack-env": "^1.16.0",
-    "apply-loader": "^2.0.0",
-    "css-loader": "^6.11.0",
-    "electron": "^7.0.0",
-    "ngx-toastr": "^8.8.0",
-    "pug": "^2.0.3",
-    "pug-loader": "^2.4.0",
-    "rxjs": "^6.2.1",
-    "sanitize-filename": "^1.6.3",
-    "sass-loader": "^14.2.1",
-    "strip-ansi": "^5.0.0",
-    "style-loader": "^3.3.4",
-    "tabby-core": "^1.0.140",
-    "tabby-electron": "^1.0.140",
-    "tabby-settings": "^1.0.140",
-    "tabby-ssh": "^1.0.140",
-    "tabby-terminal": "^1.0.140",
-    "typescript": "^4.2.3",
-    "webpack": "^5.97.1",
-    "webpack-cli": "^5.1.4",
-    "sass": "^1.77.8",
-    "ts-loader": "^9.5.1"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lcwecker/tabby-save-output-plus.git"
   },
-  "repository": "eugeny/tabby-save-output"
+  "homepage": "https://github.com/lcwecker/tabby-save-output-plus#readme",
+  "bugs": {
+    "url": "https://github.com/lcwecker/tabby-save-output-plus/issues"
+  },
+  "devDependencies": {
+    "@angular/animations": "^15.2.10",
+    "@angular/common": "^15.2.10",
+    "@angular/core": "^15.2.10",
+    "@angular/forms": "^15.2.10",
+    "@angular/localize": "^15.2.10",
+    "@angular/platform-browser": "^15.2.10",
+    "@ng-bootstrap/ng-bootstrap": "^14.2.0",
+    "@popperjs/core": "^2.11.8",
+    "@types/webpack-env": "^1.18.8",
+    "apply-loader": "^2.0.0",
+    "css-loader": "^7.1.2",
+    "electron": "^43.9.1",
+    "ngx-toastr": "^16.2.0",
+    "pug": "^2.0.4",
+    "pug-loader": "^2.4.0",
+    "rxjs": "^7.8.2",
+    "sanitize-filename": "^1.6.5",
+    "sass": "^1.77.8",
+    "sass-loader": "^17.0.0",
+    "strip-ansi": "^7.1.0",
+    "style-loader": "^4.0.0",
+    "tabby-core": "^1.0.231-nightly.0",
+    "tabby-electron": "^1.0.231-nightly.0",
+    "tabby-settings": "^1.0.231-nightly.0",
+    "tabby-terminal": "^1.0.231-nightly.0",
+    "ts-loader": "^9.5.1",
+    "typescript": "^5.4.5",
+    "webpack": "^5.97.1",
+    "webpack-cli": "^5.1.4"
+  }
 }

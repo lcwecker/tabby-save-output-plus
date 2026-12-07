@@ -10,25 +10,37 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const bundlePath = path.join(here, '..', 'dist', 'index.js')
 const bundle = fs.readFileSync(bundlePath, 'utf8')
 
-const marker = '!*** ./src/util.ts'
-const region = bundle.indexOf(marker)
-if (region < 0) {
-    throw new Error(`src/util.ts module not found in ${bundlePath}`)
+// Slice the whole webpack module block for src/util.ts, so the test does not depend on
+// how the TypeScript compiler orders declarations inside it. webpack emits either
+// `(function (module, exports, __webpack_require__) {...})` or the newer method
+// shorthand `(module, exports, __webpack_require__) {...}`.
+const moduleId = bundle.indexOf('!*** ./src/util.ts ***!')
+const start = bundle.indexOf('\n(', moduleId) + 1
+const end = bundle.indexOf('\n/***/ }', start) + '\n/***/ }'.length
+if (moduleId < 0 || start < 1 || end < '\n/***/ }'.length) {
+    throw new Error(`could not locate the compiled util module in ${bundlePath}`)
 }
 
-const start = bundle.indexOf('var __importDefault', region)
-const endMarker = 'exports.cleanupOutput = cleanupOutput;'
-const end = bundle.indexOf(endMarker, region) + endMarker.length
-if (start < 0 || end < endMarker.length) {
-    throw new Error('could not locate the compiled util module')
-}
+const block = bundle.slice(start, end)
+const factory = block.startsWith('(function')
+    ? new Function(`return ${block}`)()
+    : new Function(`return function ${block}`)()
 
 // Same regex strip-ansi 5 uses; keeps this test free of dependencies.
 const ansiRegex = () => /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-PRZcf-nqry=><]/g
 const stripAnsi = input => (typeof input === 'string' ? input.replace(ansiRegex(), '') : input)
 
 const utilExports = {}
-new Function('exports', '__webpack_require__', bundle.slice(start, end))(utilExports, () => stripAnsi)
+const fakeRequire = () => stripAnsi
+fakeRequire.d = (exports, definitions) => {
+    for (const key of Object.keys(definitions)) {
+        Object.defineProperty(exports, key, { enumerable: true, get: definitions[key] })
+    }
+}
+fakeRequire.r = exports => Object.defineProperty(exports, '__esModule', { value: true })
+fakeRequire.n = module => (module && module.__esModule ? () => module.default : () => module)
+
+factory({ exports: utilExports }, utilExports, fakeRequire)
 
 const { createOutputCleaner, cleanupOutput } = utilExports
 if (typeof createOutputCleaner !== 'function' || typeof cleanupOutput !== 'function') {

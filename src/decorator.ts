@@ -5,7 +5,6 @@ import sanitizeFilename from 'sanitize-filename'
 import { Injectable } from '@angular/core'
 import { ConfigService } from 'tabby-core'
 import { TerminalDecorator, BaseTerminalTabComponent, BaseSession } from 'tabby-terminal'
-import { SSHTabComponent } from 'tabby-ssh'
 import { createOutputCleaner } from './util'
 
 @Injectable()
@@ -16,8 +15,8 @@ export class SaveOutputDecorator extends TerminalDecorator {
         super()
     }
 
-    attach (tab: BaseTerminalTabComponent): void {
-        if (this.config.store.saveOutput.autoSave === 'off' || this.config.store.saveOutput.autoSave === 'ssh' && !(tab instanceof SSHTabComponent)) {
+    attach (tab: BaseTerminalTabComponent<any>): void {
+        if (this.config.store.saveOutput.autoSave === 'off' || this.config.store.saveOutput.autoSave === 'ssh' && tab.profile?.type !== 'ssh') {
             return
         }
 
@@ -33,7 +32,7 @@ export class SaveOutputDecorator extends TerminalDecorator {
         }
     }
 
-    private attachToSession (session: BaseSession, tab: BaseTerminalTabComponent) {
+    private attachToSession (session: BaseSession, tab: BaseTerminalTabComponent<any>) {
         let outputPath = this.generatePath(tab)
         const stream = fs.createWriteStream(outputPath)
         const cleaner = createOutputCleaner()
@@ -67,7 +66,7 @@ export class SaveOutputDecorator extends TerminalDecorator {
         })
     }
 
-    private generatePath (tab: BaseTerminalTabComponent): string {
+    private generatePath (tab: BaseTerminalTabComponent<any>): string {
         let outputPath = this.config.store.saveOutput.autoSaveDirectory || os.homedir()
         let outputName = new Date().toISOString() + ' - ' + (tab.customTitle || tab.title || 'Untitled') + '.txt'
         outputName = sanitizeFilename(outputName)
