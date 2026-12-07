@@ -4,7 +4,7 @@ import { ToastrService } from 'ngx-toastr'
 import { MenuItemOptions } from 'tabby-core'
 import { ElectronService, ElectronHostWindow } from 'tabby-electron'
 import { BaseTerminalTabComponent, TerminalContextMenuItemProvider } from 'tabby-terminal'
-import { cleanupOutput } from './util'
+import { createOutputCleaner } from './util'
 
 import './styles.scss'
 
@@ -53,9 +53,10 @@ export class SaveOutputContextMenu extends TerminalContextMenuItemProvider {
         ui.innerHTML = require('./ui.pug')
 
         let stream = fs.createWriteStream(path)
+        const cleaner = createOutputCleaner()
 
         let subscription = tab.output$.subscribe(data => {
-            data = cleanupOutput(data)
+            data = cleaner.push(data)
             stream.write(data, 'utf8')
         })
 
@@ -65,6 +66,10 @@ export class SaveOutputContextMenu extends TerminalContextMenuItemProvider {
             (tab as any)._saveOutputActive = false
             tab.element.nativeElement.querySelector('.content').removeChild(ui)
             subscription.unsubscribe()
+            const tail = cleaner.flush()
+            if (tail) {
+                stream.write(tail, 'utf8')
+            }
             stream.end()
             this.toastr.info('File saved')
         })

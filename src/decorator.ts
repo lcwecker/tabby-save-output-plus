@@ -6,7 +6,7 @@ import { Injectable } from '@angular/core'
 import { ConfigService } from 'tabby-core'
 import { TerminalDecorator, BaseTerminalTabComponent, BaseSession } from 'tabby-terminal'
 import { SSHTabComponent } from 'tabby-ssh'
-import { cleanupOutput } from './util'
+import { createOutputCleaner } from './util'
 
 @Injectable()
 export class SaveOutputDecorator extends TerminalDecorator {
@@ -36,6 +36,7 @@ export class SaveOutputDecorator extends TerminalDecorator {
     private attachToSession (session: BaseSession, tab: BaseTerminalTabComponent) {
         let outputPath = this.generatePath(tab)
         const stream = fs.createWriteStream(outputPath)
+        const cleaner = createOutputCleaner()
         let dataLength = 0
 
         // wait for the title to settle
@@ -49,12 +50,16 @@ export class SaveOutputDecorator extends TerminalDecorator {
         }, 5000)
 
         session.output$.subscribe(data => {
-            data = cleanupOutput(data)
+            data = cleaner.push(data)
             dataLength += data.length
             stream.write(data, 'utf8')
         })
 
         session.destroyed$.subscribe(() => {
+            const tail = cleaner.flush()
+            if (tail) {
+                stream.write(tail, 'utf8')
+            }
             stream.close()
             if (!dataLength) {
                 fs.unlink(outputPath, () => null)

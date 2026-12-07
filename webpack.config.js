@@ -11,6 +11,8 @@ module.exports = {
     filename: 'index.js',
     pathinfo: true,
     libraryTarget: 'umd',
+    // md4 is gone from OpenSSL 3, which every Node since 17 ships
+    hashFunction: 'sha256',
     devtoolModuleFilenameTemplate: 'webpack-tabby-save-output:///[resource-path]',
   },
   resolve: {
@@ -21,9 +23,9 @@ module.exports = {
     rules: [
       {
         test: /\.ts$/,
-        loader: 'awesome-typescript-loader',
+        loader: 'ts-loader',
         options: {
-          configFileName: path.resolve(__dirname, 'tsconfig.json'),
+          configFile: path.resolve(__dirname, 'tsconfig.json'),
         }
       },
       {
