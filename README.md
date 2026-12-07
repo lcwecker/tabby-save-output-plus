@@ -26,7 +26,8 @@ makes the saved log useless for scripted analysis.
   session ends.
 - `package.json`: dropped the bogus `peerDependencies: {"@angular/core": "^4.0.1"}`
   that made npm 7+ refuse to install the plugin next to any other plugin; version
-  bumped to 3.1.2. The build toolchain and the dev dependencies now match the Tabby
+  bumped, and the fork starts its own version line at 0.1.0 instead of following
+  upstream towards 4.0. The build toolchain and the dev dependencies now match the Tabby
   that runs the plugin (Angular 15, rxjs 7, tabby 1.0.231, Electron 43, ts-loader,
   dart-sass, webpack 5.113), which needed two source adaptations:
   `BaseTerminalTabComponent<any>` for the now generic tab type, and
