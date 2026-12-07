@@ -19,7 +19,8 @@
     "prepublishOnly": "npm run build"
   },
   "files": [
-    "dist"
+    "dist/index.js",
+    "dist/*.d.ts"
   ],
   "author": "lcwecker",
   "contributors": [
