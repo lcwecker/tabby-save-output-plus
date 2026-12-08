@@ -18,7 +18,7 @@ makes the saved log useless for scripted analysis.
 
 ---
 
-# Save Output
+# Save Output Plus
 
 #### For the Tabby terminal
 

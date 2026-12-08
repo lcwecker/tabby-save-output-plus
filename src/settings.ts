@@ -8,7 +8,7 @@ import { SaveOutputSettingsTabComponent } from './settingsTab.component'
 export class SaveOutputSettingsTabProvider extends SettingsTabProvider {
     id = 'save-output'
     icon = 'download'
-    title = 'Save Output'
+    title = 'Save Output Plus'
 
     getComponentType (): any {
         return SaveOutputSettingsTabComponent
