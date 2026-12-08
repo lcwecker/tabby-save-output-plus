@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
 import { Component, OnInit } from '@angular/core'
-import { ConfigService, ProfilesService } from 'tabby-core'
+import { ConfigService, NotificationsService, ProfilesService } from 'tabby-core'
 import { ElectronHostWindow, ElectronService } from 'tabby-electron'
 
 /** @hidden */
@@ -8,42 +8,79 @@ import { ElectronHostWindow, ElectronService } from 'tabby-electron'
     template: require('./settingsTab.component.pug'),
 })
 export class SaveOutputSettingsTabComponent implements OnInit {
-    /** Profile types the user actually has configured, e.g. local, ssh, serial */
     availableTypes: string[] = []
+    private sessionTypesSave = Promise.resolve()
 
     constructor (
         public config: ConfigService,
         private electron: ElectronService,
         private hostWindow: ElectronHostWindow,
         private profiles: ProfilesService,
+        private notifications: NotificationsService,
     ) { }
 
-    async ngOnInit (): Promise<void> {
-        const profiles = await this.profiles.getProfiles()
-        this.availableTypes = [...new Set(profiles.map(x => x.type))].sort()
+    get selectedTypes (): string[] {
+        const store = this.config.store.saveOutput
+        if (Array.isArray(store.sessionTypes) && store.sessionTypes.length) {
+            return store.sessionTypes
+        }
+        return store.autoSave === 'ssh' ? ['ssh'] : []
+    }
 
-        // The old three way switch could only mean "SSH only"; carry it over
+    async ngOnInit (): Promise<void> {
+        // Migrate the old "SSH only" mode without changing which types are saved.
         const store = this.config.store.saveOutput
         if (store.autoSave === 'ssh') {
-            store.sessionTypes = ['ssh']
+            store.sessionTypes = this.selectedTypes
             store.autoSave = 'on'
-            this.config.save()
+            await this.config.save()
         }
-        if (!Array.isArray(store.sessionTypes)) {
-            store.sessionTypes = []
-            this.config.save()
-        }
+
+        const profiles = await this.profiles.getProfiles()
+        this.availableTypes = [...new Set([...profiles.map(profile => profile.type), ...this.selectedTypes])].sort()
     }
 
-    isTypeEnabled (type: string): boolean {
-        return (this.config.store.saveOutput.sessionTypes ?? []).includes(type)
+    isTypeSelected (type: string): boolean {
+        return this.selectedTypes.includes(type)
     }
 
-    toggleType (type: string, enabled: boolean): void {
-        const types: string[] = this.config.store.saveOutput.sessionTypes ?? []
-        const next = enabled ? [...new Set([...types, type])] : types.filter(x => x !== type)
-        this.config.store.saveOutput.sessionTypes = next
-        this.config.save()
+    selectAllTypes (): Promise<void> {
+        return this.changeSessionTypes(types => types.length ? [] : types)
+    }
+
+    toggleType (type: string): Promise<void> {
+        return this.changeSessionTypes(types => {
+            if (!types.includes(type)) {
+                return [...types, type]
+            }
+            // Switching from a single type to all types requires an explicit selection.
+            return types.length > 1 ? types.filter(selected => selected !== type) : types
+        })
+    }
+
+    private changeSessionTypes (select: (types: string[]) => string[]): Promise<void> {
+        // Process rapid clicks in order so each selection is based on the last saved one.
+        this.sessionTypesSave = this.sessionTypesSave.then(async () => {
+            const current = this.selectedTypes
+            const next = select(current)
+            if (next === current) {
+                return
+            }
+
+            const store = this.config.store.saveOutput
+            const previous = store.sessionTypes
+            store.sessionTypes = next
+            try {
+                await this.config.save()
+            } catch {
+                store.sessionTypes = previous
+                this.notifications.error('Could not save session types.', 'Save Output Plus')
+                return
+            }
+
+            this.notifications.info('Session types saved. Reopen affected tabs to apply.', 'Save Output Plus')
+        })
+        return this.sessionTypesSave
     }
 
     async pickDirectory (): Promise<void> {

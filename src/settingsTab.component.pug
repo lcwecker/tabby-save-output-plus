@@ -15,17 +15,24 @@ h3 Save Output Plus
 .form-line(*ngIf='config.store.saveOutput.autoSave !== "off"')
     .header
         .title Session types
-        .description Leave every type unchecked to save all of them
-    .d-flex.flex-wrap
-        label.form-check.mr-4(*ngFor='let type of availableTypes')
-            input.form-check-input(
-                type='checkbox',
-                [checked]='isTypeEnabled(type)',
-                (change)='toggleType(type, $event.target.checked)'
-            )
-            span.form-check-label.ml-1 {{ type }}
-    p.text-muted.small.mt-2.mb-0
-        | Applies to tabs opened after the change. Reopen a tab to start or stop logging it.
+        .description Choose which sessions to log automatically
+    .d-flex.flex-wrap.justify-content-end.gap-2.ms-3(role='group', aria-label='Session types')
+        button.btn.btn-sm.rounded-pill.px-3(
+            type='button',
+            [class.btn-primary]='selectedTypes.length === 0',
+            [class.btn-outline-secondary]='selectedTypes.length > 0',
+            [attr.aria-pressed]='selectedTypes.length === 0',
+            (click)='selectAllTypes()'
+        ) All types
+        button.btn.btn-sm.rounded-pill.px-3(
+            *ngFor='let type of availableTypes',
+            type='button',
+            [class.btn-primary]='isTypeSelected(type)',
+            [class.btn-outline-secondary]='!isTypeSelected(type)',
+            [attr.aria-pressed]='isTypeSelected(type)',
+            [disabled]='selectedTypes.length === 1 && isTypeSelected(type)',
+            (click)='toggleType(type)'
+        ) {{ type === 'ssh' ? 'SSH' : (type | titlecase) }}
 
 .form-line(*ngIf='config.store.saveOutput.autoSave !== "off"')
     .header

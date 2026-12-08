@@ -1,7 +1,8 @@
-// Loads the built bundle with the host modules stubbed out and checks which tabs the
-// decorator subscribes to, i.e. the session type filter in shouldSave().
+// Loads the built bundle with the host modules stubbed out to check the session
+// type filter and the settings interactions.
 //
 //   npm run build && npm test
+import assert from 'node:assert/strict'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -21,6 +22,7 @@ class TerminalContextMenuItemProvider {}
 class ConfigProvider {}
 class SettingsTabProvider {}
 class ProfilesService {}
+class NotificationsService {}
 
 const stubs = {
     '@angular/core': {
@@ -35,24 +37,25 @@ const stubs = {
     },
     '@angular/common': { CommonModule: class {} },
     '@angular/forms': { FormsModule: class {} },
-    'fs': fs,
+    'fs': { createWriteStream: () => ({}) },
     'os': os,
     'path': path,
     'ngx-toastr': { ToastrService: class {} },
-    'tabby-core': { default: class {}, TabbyCoreModule: class {}, ConfigProvider, ProfilesService },
+    'tabby-core': { default: class {}, TabbyCoreModule: class {}, ConfigProvider, ProfilesService, NotificationsService },
     'tabby-electron': { ElectronService: class {}, ElectronHostWindow: class {} },
     'tabby-settings': { SettingsTabProvider },
     'tabby-terminal': { TerminalDecorator, TerminalContextMenuItemProvider },
 }
 
 const moduleObj = { exports: {} }
-new Function('module', 'exports', 'require', fs.readFileSync(bundlePath, 'utf8'))(
+new Function('module', 'exports', 'require', 'setTimeout', fs.readFileSync(bundlePath, 'utf8'))(
     moduleObj, moduleObj.exports, id => {
         if (!(id in stubs)) {
             throw new Error(`bundle required an unstubbed module: ${id}`)
         }
         return stubs[id]
     },
+    () => {}, // Skip the decorator's deferred log-file rename.
 )
 
 if (!ngModuleMeta) {
@@ -66,8 +69,7 @@ const DecoratorClass = decoratorProvider.useClass
 
 /** Build a tab stub and report whether the decorator subscribed to its output. */
 function attachesTo (saveOutput, profileType) {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'save-output-plus-'))
-    const config = { store: { saveOutput: { autoSaveDirectory: directory, ...saveOutput } } }
+    const config = { store: { saveOutput: { autoSaveDirectory: os.tmpdir(), ...saveOutput } } }
     const subscriptions = []
 
     const session = {
@@ -82,11 +84,7 @@ function attachesTo (saveOutput, profileType) {
         sessionChanged$: null,
     }
 
-    try {
-        new DecoratorClass(config).attach(tab)
-    } finally {
-        fs.rmSync(directory, { recursive: true, force: true })
-    }
+    new DecoratorClass(config).attach(tab)
     return subscriptions.length > 0
 }
 
@@ -116,5 +114,54 @@ if (failures > 0) {
     process.exit(1)
 }
 console.log(`session types: ${cases.length} checks passed`)
-// The decorator schedules a rename five seconds after a tab opens; leave right away.
-process.exit(0)
+
+const settingsProvider = ngModuleMeta.providers.find(p => p.provide === SettingsTabProvider)
+const SettingsComponent = new settingsProvider.useClass().getComponentType()
+const saveOutput = { autoSave: 'on', sessionTypes: [] }
+const saves = []
+const notices = []
+const errors = []
+let failSave = false
+const config = {
+    store: { saveOutput },
+    async save () {
+        if (failSave) {
+            throw new Error('save failed')
+        }
+        saves.push([...saveOutput.sessionTypes])
+    },
+}
+const profiles = { getProfiles: async () => [{ type: 'ssh' }, { type: 'serial' }, { type: 'ssh' }] }
+const notifications = { info: message => notices.push(message), error: message => errors.push(message) }
+const settings = new SettingsComponent(config, undefined, undefined, profiles, notifications)
+
+await settings.ngOnInit()
+assert.deepEqual(settings.availableTypes, ['serial', 'ssh'])
+await settings.selectAllTypes()
+assert.deepEqual(saves, [])
+assert.deepEqual(notices, [])
+
+await Promise.all([settings.toggleType('serial'), settings.toggleType('ssh')])
+assert.deepEqual(settings.selectedTypes, ['serial', 'ssh'])
+await settings.toggleType('ssh')
+await settings.toggleType('serial')
+assert.deepEqual(settings.selectedTypes, ['serial'])
+await settings.selectAllTypes()
+assert.deepEqual(settings.selectedTypes, [])
+assert.deepEqual(saves, [['serial'], ['serial', 'ssh'], ['serial'], []])
+assert.equal(notices.length, saves.length)
+assert.ok(notices.every(message => message.includes('Reopen affected tabs')))
+
+failSave = true
+await settings.toggleType('serial')
+assert.deepEqual(settings.selectedTypes, [])
+assert.equal(notices.length, saves.length)
+assert.equal(errors.length, 1)
+
+failSave = false
+saveOutput.autoSave = 'ssh'
+await settings.ngOnInit()
+assert.equal(saveOutput.autoSave, 'on')
+assert.deepEqual(settings.selectedTypes, ['ssh'])
+assert.equal(notices.length, 4)
+console.log('session type settings: all checks passed')
