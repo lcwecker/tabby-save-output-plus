@@ -24,6 +24,8 @@ h3 Save Output Plus
                 (change)='toggleType(type, $event.target.checked)'
             )
             span.form-check-label.ml-1 {{ type }}
+    p.text-muted.small.mt-2.mb-0
+        | Applies to tabs opened after the change. Reopen a tab to start or stop logging it.
 
 .form-line(*ngIf='config.store.saveOutput.autoSave !== "off"')
     .header
