@@ -15,7 +15,7 @@
   "scripts": {
     "build": "webpack --progress --color",
     "watch": "webpack --progress --color --watch",
-    "test": "node test/cleaner.test.mjs",
+    "test": "node test/cleaner.test.mjs && node test/session-types.test.mjs",
     "prepublishOnly": "npm run build"
   },
   "files": [
