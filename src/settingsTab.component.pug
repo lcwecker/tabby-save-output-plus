@@ -9,9 +9,21 @@ h3 Save Output Plus
         (ngModelChange)='config.save()'
     )
         option(ngValue='on') On
-        option(ngValue='ssh') For SSH only
         option(ngValue='off') Off
 
+
+.form-line(*ngIf='config.store.saveOutput.autoSave !== "off"')
+    .header
+        .title Session types
+        .description Leave every type unchecked to save all of them
+    .d-flex.flex-wrap
+        label.form-check.mr-4(*ngFor='let type of availableTypes')
+            input.form-check-input(
+                type='checkbox',
+                [checked]='isTypeEnabled(type)',
+                (change)='toggleType(type, $event.target.checked)'
+            )
+            span.form-check-label.ml-1 {{ type }}
 
 .form-line(*ngIf='config.store.saveOutput.autoSave !== "off"')
     .header

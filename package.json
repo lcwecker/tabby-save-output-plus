@@ -1,6 +1,6 @@
 {
   "name": "tabby-save-output-plus",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Streams terminal or serial console output into a clean text file, fork of tabby-save-output with chunk safe ANSI stripping",
   "keywords": [
     "tabby-plugin",

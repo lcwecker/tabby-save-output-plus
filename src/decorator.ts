@@ -16,7 +16,7 @@ export class SaveOutputDecorator extends TerminalDecorator {
     }
 
     attach (tab: BaseTerminalTabComponent<any>): void {
-        if (this.config.store.saveOutput.autoSave === 'off' || this.config.store.saveOutput.autoSave === 'ssh' && tab.profile?.type !== 'ssh') {
+        if (!this.shouldSave(tab)) {
             return
         }
 
@@ -30,6 +30,24 @@ export class SaveOutputDecorator extends TerminalDecorator {
         if (tab.session) {
             this.attachToSession(tab.session, tab)
         }
+    }
+
+    /** Whether this tab's profile type is selected for automatic saving. */
+    private shouldSave (tab: BaseTerminalTabComponent<any>): boolean {
+        const store = this.config.store.saveOutput
+        if (store.autoSave === 'off') {
+            return false
+        }
+
+        const configured: string[] = Array.isArray(store.sessionTypes) ? store.sessionTypes : []
+        // Config written before session types existed could only say "SSH only"
+        if (!configured.length && store.autoSave === 'ssh') {
+            return tab.profile?.type === 'ssh'
+        }
+        if (!configured.length) {
+            return true
+        }
+        return configured.includes(tab.profile?.type)
     }
 
     private attachToSession (session: BaseSession, tab: BaseTerminalTabComponent<any>) {
