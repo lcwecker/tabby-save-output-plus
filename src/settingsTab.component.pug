@@ -16,7 +16,7 @@ h3 Save Output Plus
     .header
         .title Session types
         .description Choose which sessions to log automatically
-    .d-flex.flex-wrap.justify-content-end.gap-2.ms-3(role='group', aria-label='Session types')
+    .d-flex.flex-wrap.gap-2.ms-3.flex-grow-1.w-100(role='group', aria-label='Session types')
         button.btn.btn-sm.rounded-pill.px-3(
             type='button',
             [class.btn-primary]='selectedTypes.length === 0',
@@ -46,5 +46,7 @@ h3 Save Output Plus
             (ngModelChange)='config.save()'
         )
         .input-group-append
-            button.btn.btn-secondary((click)='pickDirectory()')
+            button.btn.btn-secondary((click)='pickDirectory()', title='Choose directory')
                 i.fas.fa-folder-open
+            button.btn.btn-secondary((click)='openDirectory()', title='Open directory')
+                i.fas.fa-external-link-alt

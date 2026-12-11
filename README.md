@@ -27,3 +27,20 @@ This plugin lets you stream console output into a file.
 ![](https://github.com/Eugeny/tabby-save-output/raw/master/screenshot.png)
 
 Start recording your console output by right clicking and pressing "Save output to file..."
+
+## How it works
+
+Terminal output is enqueued as raw chunks and processed off the output path:
+a single async writer strips ANSI codes (with per-stream state so a sequence
+split across chunks stays intact) and writes the cleaned text to disk.
+The output callback never cleans or waits on I/O.
+
+Durability, baked into the writer:
+
+* The stream is `fsync`ed every 60 seconds and once more on close, so a
+  renderer crash loses at most the most recent interval. One recording is
+  one file; it is never split.
+
+Automatic recordings can be filtered by session type (SSH, serial, local, …)
+in the settings page. Filenames carry a timestamp and the settled window
+title; empty automatic recordings are removed on close.

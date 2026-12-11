@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/explicit-module-boundary-types */
+import * as os from 'os'
 import { Component, OnInit } from '@angular/core'
 import { ConfigService, NotificationsService, ProfilesService } from 'tabby-core'
 import { ElectronHostWindow, ElectronService } from 'tabby-electron'
@@ -93,6 +94,18 @@ export class SaveOutputSettingsTabComponent implements OnInit {
         if (paths[0]) {
             this.config.store.saveOutput.autoSaveDirectory = paths[0]
             this.config.save()
+        }
+    }
+
+    async openDirectory (): Promise<void> {
+        const directory = this.config.store.saveOutput.autoSaveDirectory || os.homedir()
+        try {
+            const error = await this.electron.shell.openPath(directory)
+            if (error) {
+                this.notifications.error(`Could not open directory: ${error}`, 'Save Output Plus')
+            }
+        } catch (error) {
+            this.notifications.error(`Could not open directory: ${String(error)}`, 'Save Output Plus')
         }
     }
 

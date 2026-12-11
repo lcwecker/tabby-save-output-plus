@@ -1,16 +1,22 @@
-import * as fs from 'fs'
 import { Injectable } from '@angular/core'
 import { ToastrService } from 'ngx-toastr'
 import { MenuItemOptions } from 'tabby-core'
 import { ElectronService, ElectronHostWindow } from 'tabby-electron'
 import { BaseTerminalTabComponent, TerminalContextMenuItemProvider } from 'tabby-terminal'
-import { createOutputCleaner } from './util'
+import { RecordingSession } from './recording'
 
 import './styles.scss'
+
+interface ManualRecording {
+    session: RecordingSession
+    ui: HTMLElement | null
+    stopped: boolean
+}
 
 @Injectable()
 export class SaveOutputContextMenu extends TerminalContextMenuItemProvider {
     weight = 1
+    private recordings = new Map<BaseTerminalTabComponent<any>, ManualRecording>()
 
     constructor (
         private toastr: ToastrService,
@@ -34,44 +40,89 @@ export class SaveOutputContextMenu extends TerminalContextMenuItemProvider {
     }
 
     start (tab: BaseTerminalTabComponent<any>) {
-        if ((tab as any)._saveOutputActive) {
+        if (this.recordings.has(tab)) {
             return
         }
 
-        let path = this.electron.dialog.showSaveDialogSync(
+        let savePath = this.electron.dialog.showSaveDialogSync(
             this.hostWindow.getWindow(),
             { defaultPath: 'terminal-log.txt' }
         )
 
-        if (!path) {
+        if (!savePath) {
             return
         }
 
-        let ui: HTMLElement = document.createElement('div')
+        const parent = tab.element.nativeElement.querySelector('.content') ?? tab.element.nativeElement
+        let ui: HTMLElement | null = document.createElement('div')
         ui.classList.add('save-output-ui')
-        tab.element.nativeElement.querySelector('.content').appendChild(ui)
+        parent.appendChild(ui)
         ui.innerHTML = require('./ui.pug')
 
-        let stream = fs.createWriteStream(path)
-        const cleaner = createOutputCleaner()
-
-        let subscription = tab.output$.subscribe(data => {
-            data = cleaner.push(data)
-            stream.write(data, 'utf8')
+        const recording: ManualRecording = {
+            session: null as unknown as RecordingSession,
+            ui,
+            stopped: false,
+        }
+        recording.session = new RecordingSession({
+            path: savePath,
+            onError: error => {
+                this.toastr.error(`Could not save output: ${error.message}`, 'Save Output Plus')
+                this.teardown(tab, recording, false)
+            },
+        })
+        this.recordings.set(tab, recording)
+        recording.session.onStopped(() => {
+            // The Stop button path announces via teardown; this covers the
+            // stream finishing underneath us (error or session end).
+            if (this.recordings.get(tab) === recording) {
+                this.teardown(tab, recording, false)
+            }
         })
 
-        ;(tab as any)._saveOutputActive = true
+        // The output callback only enqueues raw chunks; ANSI cleaning and the
+        // file write happen together inside the log writer, off this path.
+        const subscription = tab.output$.subscribe(data => {
+            recording.session.push(data)
+        })
+        recording.session.track(subscription)
 
-        ui.querySelector('button').addEventListener('click', () => {
-            (tab as any)._saveOutputActive = false
-            tab.element.nativeElement.querySelector('.content').removeChild(ui)
-            subscription.unsubscribe()
-            const tail = cleaner.flush()
-            if (tail) {
-                stream.write(tail, 'utf8')
+        // Closing the tab mid-recording still has to flush and close the file.
+        try {
+            recording.session.track(tab.destroyed$.subscribe(() => this.stop(tab)))
+        } catch {
+            // Older Tabby versions without tab.destroyed$ keep the Stop button path.
+        }
+
+        const button = ui.querySelector('button')
+        if (button) {
+            button.addEventListener('click', () => this.stop(tab))
+        }
+    }
+
+    private stop (tab: BaseTerminalTabComponent<any>) {
+        const recording = this.recordings.get(tab)
+        if (!recording || recording.stopped) {
+            return
+        }
+        this.teardown(tab, recording, true)
+    }
+
+    private teardown (tab: BaseTerminalTabComponent<any>, recording: ManualRecording, announce: boolean) {
+        if (recording.stopped) {
+            return
+        }
+        recording.stopped = true
+        if (this.recordings.get(tab) === recording) {
+            this.recordings.delete(tab)
+        }
+        if (recording.ui?.parentNode) {
+            recording.ui.parentNode.removeChild(recording.ui)
+        }
+        void recording.session.stop().then(() => {
+            if (announce) {
+                this.toastr.info('File saved')
             }
-            stream.end()
-            this.toastr.info('File saved')
         })
     }
 }

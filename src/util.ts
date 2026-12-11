@@ -1,19 +1,41 @@
 import stripAnsi from 'strip-ansi'
 
 /**
- * One complete unit of terminal output: a plain character, a CSI sequence, an OSC
- * string, or a two character ESC sequence.
+ * One complete unit of terminal output. The alternatives cover every escape
+ * sequence family a terminal can emit:
+ *
+ * - a plain character (anything except ESC and the 8-bit CSI introducer)
+ * - CSI sequences (`ESC [` ... final byte, also as the single byte `0x9B`).
+ *   Parameter bytes are the full ECMA-48 range `0x30-0x3F`, so sub-parameter
+ *   sequences such as `ESC[38:2::r:g:b m` stay intact across chunk splits
+ * - OSC strings (`ESC ]` ... BEL or ST)
+ * - DCS / SOS / PM / APC strings (`ESC P|X|^|_` ... ST)
+ * - nF sequences (`ESC ( B`, `ESC # 8`, ...)
+ * - any other two character ESC sequence
  *
  * The repetition stops exactly at a sequence that the chunk cut in half, which is
  * what the caller keeps for the next chunk.
  */
-const COMPLETE_UNIT = /^(?:[^\x1b]|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[^[\]])*/
+const COMPLETE_UNIT = /^(?:[^\x1b\x9b]|\x1b\[[0-9:;<=>?]*[ -/]*[@-~]|\x9b[0-9:;<=>?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*(?:\x1b\\)|\x1b[ -/]+[0-~]|\x1b[^[\]PX^_])*/
 
-/** OSC strings carry window titles and hyperlinks; strip-ansi leaves them alone. */
-const OSC_SEQUENCE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g
+/**
+ * A tail that is the beginning of an nF sequence (`ESC (` with the final byte
+ * still to come). Kept pending like any other split sequence; the two character
+ * fallback must not swallow it whole.
+ */
+const INCOMPLETE_NF_TAIL = /^\x1b[ -/]+$/
+
+/** String sequences carry titles, hyperlinks and graphics payloads; drop them whole. */
+const STRING_SEQUENCE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*(?:\x1b\\)/g
+
+/** A dangling escape fragment left over at the end of the stream. */
+const DANGLING_FRAGMENT = /[\x1b\x9b][\s\S]*$/
 
 /** An incomplete sequence longer than this is dropped instead of buffered forever. */
 const MAX_PENDING_LENGTH = 256
+
+/** How an over-long string sequence ends: OSC strings also accept BEL, the rest need ST. */
+type StringSequenceKind = 'osc' | 'string'
 
 export interface OutputCleaner {
     /** Strip the ANSI codes of a chunk and return the part that is safe to write. */
@@ -22,38 +44,114 @@ export interface OutputCleaner {
     flush (): string
 }
 
+function stringSequenceKind (source: string): StringSequenceKind | null {
+    if (source.startsWith('\x1b]')) {
+        return 'osc'
+    }
+    if (/^\x1b[PX^_]/.test(source)) {
+        return 'string'
+    }
+    return null
+}
+
+/** Index just past the end of the string sequence in `source`, or -1 when unterminated. */
+function stringSequenceEnd (source: string, kind: StringSequenceKind): number {
+    let end = -1
+    const st = source.indexOf('\x1b\\')
+    if (st >= 0) {
+        end = st + 2
+    }
+    if (kind === 'osc') {
+        const bel = source.indexOf('\x07')
+        if (bel >= 0 && (end < 0 || bel + 1 < end)) {
+            end = bel + 1
+        }
+    }
+    return end
+}
+
+function cleanComplete (complete: string): string {
+    return stripAnsi(complete.replace(STRING_SEQUENCE, ''))
+}
+
 /**
  * Terminal output arrives in chunks whose boundaries fall anywhere, including in
  * the middle of an ANSI sequence. A stateless cleaner splits `ESC[1;32m` into `2m`
  * that no later cleanup can recognise, so each stream needs its own state: the
  * unfinished tail is carried over and joined with the next chunk.
+ *
+ * A tail that grows past MAX_PENDING_LENGTH means the sequence shape is not one
+ * of the recognised ones (or a string payload is huge). String sequences switch
+ * the cleaner into a discarding state that resynchronises on the terminator;
+ * anything else is handed to strip-ansi as-is so following text survives.
  */
 export function createOutputCleaner (): OutputCleaner {
     let pending = ''
+    let discarding: StringSequenceKind | null = null
 
     return {
         push (data: string): string {
-            const source = pending + data
+            let source = pending + data
+            pending = ''
+
+            if (discarding) {
+                const end = stringSequenceEnd(source, discarding)
+                if (end < 0) {
+                    // Keep a trailing ESC: it may be half of the ST terminator.
+                    pending = source.endsWith('\x1b') ? '\x1b' : ''
+                    return ''
+                }
+                discarding = null
+                source = source.slice(end)
+            }
+
             const match = COMPLETE_UNIT.exec(source)
             const complete = match ? match[0] : ''
-            const rest = source.slice(complete.length)
-            pending = rest.length <= MAX_PENDING_LENGTH ? rest : ''
-            return stripAnsi(complete.replace(OSC_SEQUENCE, ''))
+            let rest = source.slice(complete.length)
+
+            // A lone `ESC (` is an nF sequence whose final byte has not arrived
+            // yet; the fallback branch above already consumed it as a two
+            // character sequence, so pull it back into the pending tail.
+            const nfMatch = /(\x1b[ -/]+)$/.exec(complete)
+            if (nfMatch && INCOMPLETE_NF_TAIL.test(nfMatch[1])) {
+                pending = nfMatch[1] + rest
+                return cleanComplete(complete.slice(0, complete.length - nfMatch[1].length))
+            }
+
+            if (rest.length > MAX_PENDING_LENGTH) {
+                const kind = stringSequenceKind(rest)
+                if (kind) {
+                    // Unterminated string sequence: drop everything until its terminator.
+                    discarding = kind
+                    rest = ''
+                } else {
+                    // Unrecognised sequence shape followed by plenty of text:
+                    // let strip-ansi deal with the whole buffer at once.
+                    return stripAnsi(source.replace(STRING_SEQUENCE, ''))
+                }
+            }
+
+            pending = rest
+            return cleanComplete(complete)
         },
         flush (): string {
             const rest = pending
             pending = ''
-            return stripAnsi(rest.replace(OSC_SEQUENCE, ''))
+            discarding = null
+            if (!rest) {
+                return ''
+            }
+            return cleanComplete(rest).replace(DANGLING_FRAGMENT, '')
         },
     }
 }
 
-const defaultCleaner = createOutputCleaner()
-
 /**
- * Clean a chunk with a module wide cleaner, for callers that only have one stream.
- * Prefer createOutputCleaner() so separate streams cannot interleave their tails.
+ * Clean a single chunk with a fresh cleaner and flush it. Convenience for
+ * one-off callers; streams that arrive in chunks should keep one cleaner
+ * per stream via createOutputCleaner() so split sequences stay intact.
  */
 export function cleanupOutput (data: string): string {
-    return defaultCleaner.push(data)
+    const cleaner = createOutputCleaner()
+    return cleaner.push(data) + cleaner.flush()
 }

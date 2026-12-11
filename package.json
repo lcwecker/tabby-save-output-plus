@@ -1,6 +1,6 @@
 {
   "name": "tabby-save-output-plus",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Streams terminal or serial console output into a clean text file, fork of tabby-save-output with chunk safe ANSI stripping",
   "keywords": [
     "tabby-plugin",
@@ -15,7 +15,10 @@
   "scripts": {
     "build": "webpack --progress --color",
     "watch": "webpack --progress --color --watch",
-    "test": "node test/cleaner.test.mjs && node test/session-types.test.mjs",
+    "test:src": "tsx test/cleaner.test.mts && tsx test/writer.test.mts",
+    "test:bundle": "node test/session-types.test.mjs",
+    "test": "npm run build && npm run test:src && npm run test:bundle",
+    "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run build"
   },
   "files": [
@@ -62,6 +65,7 @@
     "tabby-settings": "^1.0.231-nightly.0",
     "tabby-terminal": "^1.0.231-nightly.0",
     "ts-loader": "^9.5.1",
+    "tsx": "^4.23.15",
     "typescript": "^5.4.5",
     "webpack": "^5.97.1",
     "webpack-cli": "^5.1.4"

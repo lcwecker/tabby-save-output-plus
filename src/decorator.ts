@@ -3,12 +3,16 @@ import * as os from 'os'
 import * as path from 'path'
 import sanitizeFilename from 'sanitize-filename'
 import { Injectable } from '@angular/core'
+import { Subscription } from 'rxjs'
 import { ConfigService } from 'tabby-core'
 import { TerminalDecorator, BaseTerminalTabComponent, BaseSession } from 'tabby-terminal'
-import { createOutputCleaner } from './util'
+import { RecordingSession } from './recording'
 
 @Injectable()
 export class SaveOutputDecorator extends TerminalDecorator {
+    private recordings = new Map<BaseTerminalTabComponent<any>, RecordingSession>()
+    private renameTimers = new Map<BaseTerminalTabComponent<any>, ReturnType<typeof setTimeout>>()
+
     constructor (
         private config: ConfigService,
     ) {
@@ -21,14 +25,30 @@ export class SaveOutputDecorator extends TerminalDecorator {
         }
 
         if (tab.sessionChanged$) { // v136+
-            tab.sessionChanged$.subscribe(session => {
+            this.trackSubscription(tab, tab.sessionChanged$.subscribe(session => {
                 if (session) {
                     this.attachToSession(session, tab)
                 }
-            })
+            }))
         }
         if (tab.session) {
             this.attachToSession(tab.session, tab)
+        }
+    }
+
+    detach (tab: BaseTerminalTabComponent<any>): void {
+        this.finishRecording(tab)
+        super.detach(tab)
+    }
+
+    /**
+     * Track a subscription with the base class so detach() cancels it.
+     * The subscribeUntilDetached helper exists on every supported Tabby;
+     * the guard only keeps minimal host stubs from crashing attach().
+     */
+    private trackSubscription (tab: BaseTerminalTabComponent<any>, subscription: Subscription): void {
+        if (typeof super.subscribeUntilDetached === 'function') {
+            super.subscribeUntilDetached(tab, subscription)
         }
     }
 
@@ -51,43 +71,71 @@ export class SaveOutputDecorator extends TerminalDecorator {
     }
 
     private attachToSession (session: BaseSession, tab: BaseTerminalTabComponent<any>) {
-        let outputPath = this.generatePath(tab)
-        const stream = fs.createWriteStream(outputPath)
-        const cleaner = createOutputCleaner()
-        let dataLength = 0
+        // Reconnects and session changes must not stack duplicate subscriptions.
+        this.finishRecording(tab)
 
-        // wait for the title to settle
-        setTimeout(() => {
-            let newPath = this.generatePath(tab)
-            fs.rename(outputPath, newPath, err => {
+        const sessionRecording = new RecordingSession({
+            path: this.generatePath(tab),
+            deleteIfEmpty: true,
+            onError: () => {
+                if (this.recordings.get(tab) === sessionRecording) {
+                    this.recordings.delete(tab)
+                }
+                const timer = this.renameTimers.get(tab)
+                if (timer) {
+                    clearTimeout(timer)
+                    this.renameTimers.delete(tab)
+                }
+            },
+        })
+        this.recordings.set(tab, sessionRecording)
+
+        // wait for the title to settle, then rename to the settled title
+        const timer = setTimeout(() => {
+            this.renameTimers.delete(tab)
+            const newPath = this.generatePath(tab)
+            fs.rename(sessionRecording.filePath, newPath, err => {
                 if (!err) {
-                    outputPath = newPath
+                    sessionRecording.renameTo(newPath)
                 }
             })
         }, 5000)
+        this.renameTimers.set(tab, timer)
 
-        session.output$.subscribe(data => {
-            data = cleaner.push(data)
-            dataLength += data.length
-            stream.write(data, 'utf8')
+        // The output callback only enqueues raw chunks; ANSI cleaning and the
+        // file write happen together inside the log writer, off this path.
+        const outputSubscription = session.output$.subscribe(data => {
+            sessionRecording.push(data)
         })
+        sessionRecording.track(outputSubscription)
+        this.trackSubscription(tab, outputSubscription)
 
-        session.destroyed$.subscribe(() => {
-            const tail = cleaner.flush()
-            if (tail) {
-                stream.write(tail, 'utf8')
-            }
-            stream.close()
-            if (!dataLength) {
-                fs.unlink(outputPath, () => null)
-            }
+        const destroyedSubscription = session.destroyed$.subscribe(() => {
+            this.finishRecording(tab)
         })
+        sessionRecording.track(destroyedSubscription)
+        this.trackSubscription(tab, destroyedSubscription)
+    }
+
+    /** Close the recording and drop it. Safe to call twice. */
+    private finishRecording (tab: BaseTerminalTabComponent<any>): void {
+        const timer = this.renameTimers.get(tab)
+        if (timer) {
+            clearTimeout(timer)
+            this.renameTimers.delete(tab)
+        }
+        const recording = this.recordings.get(tab)
+        if (!recording) {
+            return
+        }
+        this.recordings.delete(tab)
+        void recording.stop()
     }
 
     private generatePath (tab: BaseTerminalTabComponent<any>): string {
-        let outputPath = this.config.store.saveOutput.autoSaveDirectory || os.homedir()
-        let outputName = new Date().toISOString() + ' - ' + (tab.customTitle || tab.title || 'Untitled') + '.txt'
-        outputName = sanitizeFilename(outputName)
-        return path.join(outputPath, outputName)
+        const directory = this.config.store.saveOutput.autoSaveDirectory || os.homedir()
+        const stamp = new Date().toISOString()
+        const title = sanitizeFilename(tab.customTitle || tab.title || 'Untitled') || 'Untitled'
+        return path.join(directory, `${stamp} - ${title}.txt`)
     }
 }

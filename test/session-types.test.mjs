@@ -3,6 +3,7 @@
 //
 //   npm run build && npm test
 import assert from 'node:assert/strict'
+import crypto from 'node:crypto'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -37,7 +38,16 @@ const stubs = {
     },
     '@angular/common': { CommonModule: class {} },
     '@angular/forms': { FormsModule: class {} },
-    'fs': { createWriteStream: () => ({}) },
+    'fs': {
+        createWriteStream: () => ({
+            on: () => {},
+            once: () => {},
+            end: callback => { if (typeof callback === 'function') callback() },
+        }),
+        unlink: (target, callback) => { if (typeof callback === 'function') callback(null) },
+        rename: (from, to, callback) => { if (typeof callback === 'function') callback(null) },
+    },
+    'crypto': crypto,
     'os': os,
     'path': path,
     'ngx-toastr': { ToastrService: class {} },
