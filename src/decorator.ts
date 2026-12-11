@@ -134,7 +134,9 @@ export class SaveOutputDecorator extends TerminalDecorator {
 
     private generatePath (tab: BaseTerminalTabComponent<any>): string {
         const directory = this.config.store.saveOutput.autoSaveDirectory || os.homedir()
-        const stamp = new Date().toISOString()
+        // Windows rejects ':' in file names; ISO stamps carry it in the time
+        // part, so scrub the stamp before joining (keeps names readable).
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-')
         const title = sanitizeFilename(tab.customTitle || tab.title || 'Untitled') || 'Untitled'
         return path.join(directory, `${stamp} - ${title}.txt`)
     }

@@ -13,6 +13,7 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const bundlePath = path.join(here, '..', 'dist', 'index.js')
 
 let ngModuleMeta = null
+const createdPaths = []
 const identityDecorator = () => target => target
 
 class TerminalDecorator {
@@ -39,11 +40,15 @@ const stubs = {
     '@angular/common': { CommonModule: class {} },
     '@angular/forms': { FormsModule: class {} },
     'fs': {
-        createWriteStream: () => ({
-            on: () => {},
-            once: () => {},
-            end: callback => { if (typeof callback === 'function') callback() },
-        }),
+        createWriteStream: target => {
+            createdPaths.push(String(target))
+            return {
+                on: () => {},
+                once: () => {},
+                write: () => true,
+                end: callback => { if (typeof callback === 'function') callback() },
+            }
+        },
         unlink: (target, callback) => { if (typeof callback === 'function') callback(null) },
         rename: (from, to, callback) => { if (typeof callback === 'function') callback(null) },
     },
@@ -124,6 +129,27 @@ if (failures > 0) {
     process.exit(1)
 }
 console.log(`session types: ${cases.length} checks passed`)
+
+// Regression: the auto-save path must be legal on Windows (no ':' from the
+// ISO stamp, no other reserved characters). The decorator's createWriteStream
+// targets captured above are the exact paths it tried to write.
+const winIllegal = /[<>:\"|?*]/
+for (const target of createdPaths) {
+    const base = path.basename(target)
+    if (winIllegal.test(base)) {
+        failures++
+        console.error(`FAIL windows-illegal log filename: ${base}`)
+    }
+}
+if (createdPaths.length === 0) {
+    failures++
+    console.error('FAIL no log path was generated')
+}
+if (failures > 0) {
+    console.error(`${failures} failure(s)`)
+    process.exit(1)
+}
+console.log(`windows path check: ${createdPaths.length} generated path(s) clean`)
 
 const settingsProvider = ngModuleMeta.providers.find(p => p.provide === SettingsTabProvider)
 const SettingsComponent = new settingsProvider.useClass().getComponentType()
