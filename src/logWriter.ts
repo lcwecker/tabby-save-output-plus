@@ -1,5 +1,5 @@
 import * as fs from 'fs'
-import { createOutputCleaner } from './util'
+import { createLogCleaner } from './util'
 
 /**
  * Asynchronous log writer: the terminal callback only enqueues the raw chunk,
@@ -8,10 +8,10 @@ import { createOutputCleaner } from './util'
  * push() never cleans. Chunks coalesce on a setImmediate tick so a burst of
  * tiny reads becomes one clean+write pass, and stream backpressure pauses
  * the drain until the file catches up. close() resolves once the cleaner
- * tail is flushed and the stream has ended.
+ * tail and the final unterminated line are flushed and the stream has ended.
  *
- * The stream is fsynced periodically and on close so a renderer crash loses
- * at most the most recent interval; a single file is written, never split.
+ * Streams offering sync() are synced periodically and on close. The current
+ * editable line stays in memory until a line break, overflow or close.
  */
 export interface LogWriterOptions {
     /** Fsync interval in ms; also synced once on close. 0 disables. */
@@ -41,7 +41,7 @@ export function createLogWriter (
 ): LogWriter {
     const fsyncIntervalMs = options.fsyncIntervalMs ?? DEFAULT_FSYNC_INTERVAL_MS
 
-    const cleaner = createOutputCleaner()
+    const cleaner = createLogCleaner()
     const queue: string[] = []
     let scheduled = false
     let draining = false

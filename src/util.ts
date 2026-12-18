@@ -1,4 +1,5 @@
 import stripAnsi from 'strip-ansi'
+import { LineBuffer } from './lineBuffer'
 
 /**
  * One complete unit of terminal output. The alternatives cover every escape
@@ -70,8 +71,31 @@ function stringSequenceEnd (source: string, kind: StringSequenceKind): number {
     return end
 }
 
-function cleanComplete (complete: string): string {
-    return stripAnsi(complete.replace(STRING_SEQUENCE, ''))
+// Keep readline's erase-to-end and delete-character commands until the
+// editable line has consumed them. Both 7-bit and 8-bit CSI are possible.
+const LINE_EDIT = /(?:\x1b\[|\x9b)(0?K|[0-9]*P)/g
+
+function cleanComplete (complete: string, lines?: LineBuffer): string {
+    const text = complete.replace(STRING_SEQUENCE, '')
+    if (!lines) {
+        return stripAnsi(text)
+    }
+    if (!text.includes('\x1b') && !text.includes('\x9b')) {
+        return lines.push(text)
+    }
+
+    const parts = text.split(LINE_EDIT)
+    let output = lines.push(stripAnsi(parts[0]))
+    for (let i = 1; i < parts.length; i += 2) {
+        const command = parts[i]
+        if (command.endsWith('K')) {
+            lines.erase()
+        } else {
+            lines.erase(Number(command.slice(0, -1)) || 1)
+        }
+        output += lines.push(stripAnsi(parts[i + 1]))
+    }
+    return output
 }
 
 /**
@@ -84,8 +108,11 @@ function cleanComplete (complete: string): string {
  * of the recognised ones (or a string payload is huge). String sequences switch
  * the cleaner into a discarding state that resynchronises on the terminator;
  * anything else is handed to strip-ansi as-is so following text survives.
+ *
+ * Without a line buffer this emits ANSI-cleaned chunks immediately.
+ * Recordings use createLogCleaner() to also interpret shell edits.
  */
-export function createOutputCleaner (): OutputCleaner {
+export function createOutputCleaner (lines?: LineBuffer): OutputCleaner {
     let pending = ''
     let discarding: StringSequenceKind | null = null
 
@@ -115,7 +142,7 @@ export function createOutputCleaner (): OutputCleaner {
             const nfMatch = /(\x1b[ -/]+)$/.exec(complete)
             if (nfMatch && INCOMPLETE_NF_TAIL.test(nfMatch[1])) {
                 pending = nfMatch[1] + rest
-                return cleanComplete(complete.slice(0, complete.length - nfMatch[1].length))
+                return cleanComplete(complete.slice(0, complete.length - nfMatch[1].length), lines)
             }
 
             if (rest.length > MAX_PENDING_LENGTH) {
@@ -127,31 +154,30 @@ export function createOutputCleaner (): OutputCleaner {
                 } else {
                     // Unrecognised sequence shape followed by plenty of text:
                     // let strip-ansi deal with the whole buffer at once.
-                    return stripAnsi(source.replace(STRING_SEQUENCE, ''))
+                    return cleanComplete(source, lines)
                 }
             }
 
             pending = rest
-            return cleanComplete(complete)
+            return cleanComplete(complete, lines)
         },
         flush (): string {
             const rest = pending
             pending = ''
             discarding = null
-            if (!rest) {
-                return ''
-            }
-            return cleanComplete(rest).replace(DANGLING_FRAGMENT, '')
+            const tail = cleanComplete(rest).replace(DANGLING_FRAGMENT, '')
+            return lines ? lines.push(tail) + lines.flush() : tail
         },
     }
 }
 
-/**
- * Clean a single chunk with a fresh cleaner and flush it. Convenience for
- * one-off callers; streams that arrive in chunks should keep one cleaner
- * per stream via createOutputCleaner() so split sequences stay intact.
- */
+/** Each recording owns both the ANSI parser and its editable line. */
+export function createLogCleaner (): OutputCleaner {
+    return createOutputCleaner(new LineBuffer())
+}
+
+/** One-off equivalent of pushing and closing a complete recording. */
 export function cleanupOutput (data: string): string {
-    const cleaner = createOutputCleaner()
+    const cleaner = createLogCleaner()
     return cleaner.push(data) + cleaner.flush()
 }

@@ -58,6 +58,7 @@
     "sanitize-filename": "^1.6.5",
     "sass": "^1.77.8",
     "sass-loader": "^17.0.0",
+    "string-width": "^4.2.3",
     "strip-ansi": "^7.1.0",
     "style-loader": "^4.0.0",
     "tabby-core": "^1.0.231-nightly.0",

@@ -35,11 +35,15 @@ a single async writer strips ANSI codes (with per-stream state so a sequence
 split across chunks stays intact) and writes the cleaned text to disk.
 The output callback never cleans or waits on I/O.
 
-Durability, baked into the writer:
+Each recording keeps an editable line so shell backspaces, overwrites and
+ANSI erase-to-end commands work even across reads. For example, typing
+`helo`, pressing Backspace and typing `lo` saves `hello`. Wide characters
+such as Chinese ideographs occupy two columns.
 
-* The stream is `fsync`ed every 60 seconds and once more on close, so a
-  renderer crash loses at most the most recent interval. One recording is
-  one file; it is never split.
+The writer preserves CR, LF and CRLF. An unfinished line (including a shell
+prompt) appears in the file on a line break or when recording stops. Beyond
+64 KiB the writer commits a prefix to the same file and keeps only the tail
+editable. An abrupt exit can lose text still in memory.
 
 Automatic recordings can be filtered by session type (SSH, serial, local, …)
 in the settings page. Filenames carry a timestamp and the settled window

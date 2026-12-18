@@ -1,8 +1,8 @@
-// Direct source test for the ANSI cleaner: runs src/util.ts via tsx, no bundle slicing.
+// Direct source tests for ANSI cleaning and shell edits across arbitrary reads.
 // Covers every escape family at arbitrary chunk boundaries, including the
 // sequences that used to leak or drop text (colon sub-parameters, string
 // sequences, 8-bit CSI, nF, over-long OSC overflow).
-import { createOutputCleaner, cleanupOutput } from '../src/util.ts'
+import { createLogCleaner, createOutputCleaner, cleanupOutput } from '../src/util.ts'
 
 const sample =
     '\x1b[32mgreen line\x1b[0m\r\n' +
@@ -19,7 +19,7 @@ const expected =
     'after osc\r\n'
 
 function feed (text: string, sizes: number[]): string {
-    const cleaner = createOutputCleaner()
+    const cleaner = createLogCleaner()
     let out = ''
     let offset = 0
     let i = 0
@@ -29,11 +29,6 @@ function feed (text: string, sizes: number[]): string {
         offset += size
     }
     return out + cleaner.flush()
-}
-
-const whole = (text: string): string => {
-    const cleaner = createOutputCleaner()
-    return cleaner.push(text) + cleaner.flush()
 }
 
 let failures = 0
@@ -70,10 +65,32 @@ const cases: Array<[string, string, string]> = [
     ['long DCS overflow', 'x\x1bP' + 'y'.repeat(300) + '\x1b\\z\n', 'xz\n'],
     ['bare ESC at EOS', 'ab\x1b', 'ab'],
     ['misc C0 kept', 'a\tb\x07c\rd\n', 'a\tb\x07c\rd\n'],
+    ['BS overwrite', 'abc\bd\r\n', 'abd\r\n'],
+    ['BS moves left only', 'abc\b\n', 'abc\n'],
+    ['overwrite within line', 'abcd\b\bZ\n', 'abZd\n'],
+    ['readline delete within line', 'abcd\b\b\x1b[1Pd\b\n', 'abd\n'],
+    ['erase last char', 'abc\b \b\r\n', 'ab\r\n'],
+    ['erase then type', 'helo\b \blo\r\n', 'hello\r\n'],
+    ['repeated erase', 'abc\b \b\b \b', 'a'],
+    ['fully erased partial line', 'x\b \b', ''],
+    ['erase at start', '\b \babc\n', 'abc\n'],
+    ['erase to end', 'abc\b\x1b[Kd', 'abd'],
+    ['explicit erase to end', 'abc\b\b\x1b[0K\n', 'a\n'],
+    ['8-bit erase', 'abc\b\x9bK\n', 'ab\n'],
+    ['coloured edit', '\x1b[32mabc\x1b[0m\b\x1b[K\x1b[34md\x1b[0m\n', 'abd\n'],
+    ['wide erase', 'ab中\b\b  \b\bd\n', 'abd\n'],
+    ['wide erase to end', 'ab中\b\b\x1b[Kd\n', 'abd\n'],
+    ['wide overwrite', 'ab中\b\b文\n', 'ab文\n'],
+    ['surrogate pair erase', 'ab🙂\b\b\x1b[Kd\n', 'abd\n'],
+    ['combining mark erase', 'abe\u0301\b\x1b[K\n', 'ab\n'],
+    ['cursor stays on line', 'first\r\n\b\bnext\n\b', 'first\r\nnext\n'],
+    ['preserve trailing spaces', 'ab  x\b \b\r\nend  ', 'ab  \r\nend  '],
+    ['ignore edits in OSC', 'abc\x1b]0;\b \b\x07d\n', 'abcd\n'],
+    ['erase before incomplete CSI at close', 'abc\b \b\x1b[3', 'ab'],
 ]
 
 for (const [name, input, wanted] of cases) {
-    check(`${name} [whole]`, whole(input), wanted)
+    check(`${name} [whole]`, cleanupOutput(input), wanted)
     for (const size of [1, 2, 3, 5, 7, 16, 64]) {
         check(`${name} [chunk=${size}]`, feed(input, [size]), wanted)
     }
@@ -91,7 +108,16 @@ for (const [name, input, wanted] of cases) {
 // One-off helper still strips a complete sequence.
 check('cleanupOutput', cleanupOutput('\x1b[31mred\x1b[0m'), 'red')
 
-// Bare ESC and CSI split over two pushes.
+// Concurrent recordings keep their cursors and unfinished escape sequences separate.
+const first = createLogCleaner()
+const second = createLogCleaner()
+check('first pending', first.push('abc\b\x1b['), '')
+check('second pending', second.push('123\b '), '')
+check('first complete', first.push('K!\n'), 'ab!\n')
+check('second complete', second.push('\b') + second.flush(), '12')
+check('repeated flush', second.flush(), '')
+
+// The ANSI-only cleaner still emits text as soon as its escapes are complete.
 const split = createOutputCleaner()
 check('split csi part 1', split.push('a\x1b['), 'a')
 check('split csi part 2', split.push('32mb'), 'b')

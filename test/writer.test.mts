@@ -109,6 +109,38 @@ const read = (p: string): string => fs.readFileSync(p, 'utf8')
     check('bytesWritten prop', w.bytesWritten, 5)
 }
 
+// 8) A later drain can still edit the previous chunk's unterminated line.
+{
+    const p = filePath('edits.txt')
+    const w = createLogWriter(fs.createWriteStream(p), error => { throw error }, { fsyncIntervalMs: 0 })
+    const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
+    w.push('first\r\nroot@hub:~# helo')
+    await tick()
+    check('only complete lines written', w.bytesWritten, 'first\r\n'.length)
+    w.push('\b ')
+    await tick()
+    w.push('\blo\r\nab中\b\b\x1b[')
+    await tick()
+    w.push('Kd')
+    const expected = 'first\r\nroot@hub:~# hello\r\nabd'
+    check('edited close total', await w.close(), expected.length)
+    check('cross-drain edits and final partial line', read(p), expected)
+}
+
+// 9) Long lines release a prefix and retain an editable, Unicode-safe tail.
+{
+    const p = filePath('long.txt')
+    const w = createLogWriter(fs.createWriteStream(p), error => { throw error }, { fsyncIntervalMs: 0 })
+    // Align the nominal split with the low surrogate of an emoji.
+    const prefix = '中🙂'.repeat(10000) + 'zz'
+    w.push(prefix + 'X')
+    await new Promise(resolve => setImmediate(resolve))
+    check('long line prefix written', w.bytesWritten > 0 && w.bytesWritten < prefix.length, true)
+    w.push('\bY\n')
+    await w.close()
+    check('long line edit', read(p), prefix + 'Y\n')
+}
+
 fs.rmSync(tmp, { recursive: true, force: true })
 console.log(failures === 0 ? 'writer: all checks passed' : `writer: ${failures} failure(s)`)
 process.exit(failures ? 1 : 0)

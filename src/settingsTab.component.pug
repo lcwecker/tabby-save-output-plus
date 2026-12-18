@@ -38,15 +38,16 @@ h3 Save Output Plus
     .header
         .title Directory
         .description Destination path for the logs
-    .input-group
+    .input-group.flex-nowrap(style='width: 45%')
         input.form-control(
             type='text',
+            aria-label='Directory',
             placeholder='Home directory',
+            [attr.title]='config.store.saveOutput.autoSaveDirectory || null',
             [(ngModel)]='config.store.saveOutput.autoSaveDirectory',
             (ngModelChange)='config.save()'
         )
-        .input-group-append
-            button.btn.btn-secondary((click)='pickDirectory()', title='Choose directory')
-                i.fas.fa-folder-open
-            button.btn.btn-secondary((click)='openDirectory()', title='Open directory')
-                i.fas.fa-external-link-alt
+        button.btn.btn-secondary(type='button', (click)='pickDirectory()', title='Choose directory')
+            i.fas.fa-folder-open
+        button.btn.btn-secondary(type='button', (click)='openDirectory()', title='Open directory')
+            i.fas.fa-external-link-alt
