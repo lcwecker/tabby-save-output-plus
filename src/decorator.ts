@@ -4,7 +4,7 @@ import * as path from 'path'
 import sanitizeFilename from 'sanitize-filename'
 import { Injectable } from '@angular/core'
 import { Subscription } from 'rxjs'
-import { ConfigService } from 'tabby-core'
+import { AppService, ConfigService, LogService, Logger, NotificationsService } from 'tabby-core'
 import { TerminalDecorator, BaseTerminalTabComponent, BaseSession } from 'tabby-terminal'
 import { RecordingSession } from './recording'
 
@@ -12,15 +12,46 @@ import { RecordingSession } from './recording'
 export class SaveOutputDecorator extends TerminalDecorator {
     private recordings = new Map<BaseTerminalTabComponent<any>, RecordingSession>()
     private renameTimers = new Map<BaseTerminalTabComponent<any>, ReturnType<typeof setTimeout>>()
+    private hookedTabs = new WeakSet<BaseTerminalTabComponent<any>>()
+    private hookedContainers = new WeakSet<any>()
+    private logger: Logger|null = null
 
     constructor (
         private config: ConfigService,
+        private app?: AppService,
+        logService?: LogService,
+        private notifications?: NotificationsService,
     ) {
         super()
+        this.logger = logService?.create('save-output-plus') ?? null
+
+        // Restored tabs normally reach attach() when their frontend reports its
+        // first size. Hook tabs as soon as they appear too, so a restored tab
+        // still gets recorded if that path is skipped or delayed.
+        try {
+            this.app?.tabOpened$.subscribe(tab => this.hookTopLevelTab(tab))
+            for (const tab of this.app?.tabs ?? []) {
+                this.hookTopLevelTab(tab)
+            }
+        } catch (error) {
+            this.logger?.warn('Could not hook tab opening', error)
+        }
     }
 
     attach (tab: BaseTerminalTabComponent<any>): void {
-        if (!this.shouldSave(tab)) {
+        if (this.hookedTabs.has(tab)) {
+            return
+        }
+        this.hookedTabs.add(tab)
+
+        const store = this.config.store?.saveOutput
+        const save = this.shouldSave(tab)
+        this.logger?.debug(
+            `attach ${tab.constructor?.name}: profile=${tab.profile?.type} ` +
+            `autoSave=${store?.autoSave} sessionTypes=${JSON.stringify(store?.sessionTypes)} ` +
+            `session=${tab.session ? 'yes' : 'no'} save=${save}`,
+        )
+        if (!save) {
             return
         }
 
@@ -37,8 +68,40 @@ export class SaveOutputDecorator extends TerminalDecorator {
     }
 
     detach (tab: BaseTerminalTabComponent<any>): void {
-        this.finishRecording(tab)
+        this.finishRecording(tab, 'detach')
         super.detach(tab)
+    }
+
+    /** Hook terminal tabs added directly or inside a split tab. */
+    private hookTopLevelTab (tab: any): void {
+        if (!tab) {
+            return
+        }
+        const container = tab
+        if (typeof container.getAllTabs === 'function' && (container.tabAdded$ || container.initialized$)) {
+            if (this.hookedContainers.has(container)) {
+                return
+            }
+            this.hookedContainers.add(container)
+            for (const child of container.getAllTabs() ?? []) {
+                this.hookTopLevelTab(child)
+            }
+            container.tabAdded$?.subscribe((child: any) => this.hookTopLevelTab(child))
+            container.initialized$?.subscribe(() => {
+                for (const child of container.getAllTabs() ?? []) {
+                    this.hookTopLevelTab(child)
+                }
+            })
+            return
+        }
+        this.hookTerminalTab(container)
+    }
+
+    private hookTerminalTab (tab: any): void {
+        if (tab.sessionChanged$ === undefined || tab.output$ === undefined || !tab.profile) {
+            return
+        }
+        this.attach(tab)
     }
 
     /**
@@ -72,23 +135,23 @@ export class SaveOutputDecorator extends TerminalDecorator {
 
     private attachToSession (session: BaseSession, tab: BaseTerminalTabComponent<any>) {
         // Reconnects and session changes must not stack duplicate subscriptions.
-        this.finishRecording(tab)
+        this.finishRecording(tab, 'session-replaced')
 
-        const sessionRecording = new RecordingSession({
-            path: this.generatePath(tab),
+        const recordingPath = this.generatePath(tab)
+        let sessionRecording: RecordingSession
+        sessionRecording = new RecordingSession({
+            path: recordingPath,
             deleteIfEmpty: true,
-            onError: () => {
+            onError: error => {
+                this.logger?.error(`Recording failed for ${recordingPath}: ${error.message}`)
+                this.notifications?.error(`Could not save output: ${error.message}`, 'Save Output Plus')
                 if (this.recordings.get(tab) === sessionRecording) {
-                    this.recordings.delete(tab)
-                }
-                const timer = this.renameTimers.get(tab)
-                if (timer) {
-                    clearTimeout(timer)
-                    this.renameTimers.delete(tab)
+                    this.finishRecording(tab, 'error')
                 }
             },
         })
         this.recordings.set(tab, sessionRecording)
+        this.logger?.info(`Recording started: ${recordingPath}`)
 
         // wait for the title to settle, then rename to the settled title
         const timer = setTimeout(() => {
@@ -97,6 +160,8 @@ export class SaveOutputDecorator extends TerminalDecorator {
             fs.rename(sessionRecording.filePath, newPath, err => {
                 if (!err) {
                     sessionRecording.renameTo(newPath)
+                } else {
+                    this.logger?.warn(`Could not rename ${sessionRecording.filePath} to ${newPath}: ${err.message}`)
                 }
             })
         }, 5000)
@@ -111,14 +176,18 @@ export class SaveOutputDecorator extends TerminalDecorator {
         this.trackSubscription(tab, outputSubscription)
 
         const destroyedSubscription = session.destroyed$.subscribe(() => {
-            this.finishRecording(tab)
+            // Only stop the recording that belongs to this session; a late
+            // destroyed$ from a replaced session must not kill its successor.
+            if (this.recordings.get(tab) === sessionRecording) {
+                this.finishRecording(tab, 'session-destroyed')
+            }
         })
         sessionRecording.track(destroyedSubscription)
         this.trackSubscription(tab, destroyedSubscription)
     }
 
     /** Close the recording and drop it. Safe to call twice. */
-    private finishRecording (tab: BaseTerminalTabComponent<any>): void {
+    private finishRecording (tab: BaseTerminalTabComponent<any>, reason = 'stop'): void {
         const timer = this.renameTimers.get(tab)
         if (timer) {
             clearTimeout(timer)
@@ -129,7 +198,11 @@ export class SaveOutputDecorator extends TerminalDecorator {
             return
         }
         this.recordings.delete(tab)
-        void recording.stop()
+        const filePath = recording.filePath
+        this.logger?.info(`Recording stopping (${reason}): ${filePath}`)
+        void recording.stop().then(total => {
+            this.logger?.info(`Recording closed (${reason}): ${filePath} chars=${total}`)
+        })
     }
 
     private generatePath (tab: BaseTerminalTabComponent<any>): string {

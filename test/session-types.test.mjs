@@ -201,3 +201,71 @@ assert.equal(saveOutput.autoSave, 'on')
 assert.deepEqual(settings.selectedTypes, ['ssh'])
 assert.equal(notices.length, 4)
 console.log('session type settings: all checks passed')
+
+// Restored tabs can be hooked as soon as the app opens them, without waiting
+// for the decorator's normal attach() at first frontend resize.
+{
+    const outputSubs = []
+    const destroyedSubs = []
+    const session = {
+        output$: {
+            subscribe: cb => {
+                outputSubs.push(cb)
+                return { unsubscribe: () => outputSubs.splice(outputSubs.indexOf(cb), 1) }
+            },
+        },
+        destroyed$: {
+            subscribe: cb => {
+                destroyedSubs.push(cb)
+                return { unsubscribe: () => destroyedSubs.splice(destroyedSubs.indexOf(cb), 1) }
+            },
+        },
+    }
+    const sessionChangedSubs = []
+    const tab = {
+        profile: { type: 'serial' },
+        title: 'serial',
+        customTitle: '',
+        session: null,
+        output$: { subscribe: () => ({ unsubscribe: () => null }) },
+        sessionChanged$: {
+            subscribe: cb => {
+                sessionChangedSubs.push(cb)
+                return { unsubscribe: () => sessionChangedSubs.splice(sessionChangedSubs.indexOf(cb), 1) }
+            },
+        },
+    }
+    let openTab = null
+    const app = {
+        tabs: [],
+        tabOpened$: { subscribe: cb => { openTab = cb } },
+    }
+    const config = { store: { saveOutput: { autoSave: 'on', sessionTypes: ['serial'], autoSaveDirectory: os.tmpdir() } } }
+    const createdBefore = createdPaths.length
+    const Decorator = decoratorProvider.useClass
+    const decorator = new Decorator(config, app, undefined, undefined)
+
+    openTab(tab)
+    tab.session = session
+    sessionChangedSubs.slice().forEach(cb => cb(session))
+    if (createdPaths.length !== createdBefore + 1) {
+        failures++
+        console.error('FAIL restored tab hooked on tabOpened did not start recording')
+    }
+    if (outputSubs.length !== 1) {
+        failures++
+        console.error('FAIL restored tab hooked on tabOpened did not subscribe output')
+    }
+
+    // The normal decorator attach() later must not start a second recording.
+    decorator.attach(tab)
+    if (createdPaths.length !== createdBefore + 1) {
+        failures++
+        console.error('FAIL duplicate recording after normal attach')
+    }
+    if (failures > 0) {
+        console.error(`${failures} failure(s)`)
+        process.exit(1)
+    }
+    console.log('restored tab hook: checks passed')
+}
